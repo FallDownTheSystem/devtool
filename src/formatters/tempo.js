@@ -11,6 +11,10 @@ function days(worklogs) {
 
 const sum = (worklogs) => worklogs.reduce((total, w) => total + w.seconds, 0);
 
+// A worklog on an issue outside the allowed projects comes without its comment and attributes.
+const REDACTED = '(project not allowed)';
+const commentText = (w) => (w.redacted ? REDACTED : w.comment);
+
 // Server Tempo reports no billable time, so the column appears only when a worklog has it.
 const hasBillable = (worklogs) => worklogs.some((w) => w.billableSeconds !== null && w.billableSeconds !== undefined);
 
@@ -31,6 +35,7 @@ export function curateWorklogsJson({ from, to, worker, worklogs }) {
 			comment: w.comment,
 			workType: w.attributes[WORK_TYPE] ?? null,
 			attributes: w.attributes,
+			...(w.redacted && { redacted: true }),
 		})),
 		days: days(worklogs).map((d) => ({ date: d.date, hours: Number(hours(d.seconds)), seconds: d.seconds })),
 		totalHours: Number(hours(sum(worklogs))),
@@ -43,7 +48,7 @@ export function plainWorklogs({ worklogs }) {
 		const parts = [w.id, w.date, w.issueKey || w.issueId, hours(w.seconds)];
 		if (billable) parts.push(`billable=${hours(w.billableSeconds ?? 0)}`);
 		parts.push(w.attributes[WORK_TYPE] || '-');
-		console.log(`${parts.join(' ')}${w.comment ? ` ${w.comment}` : ''}`);
+		console.log(`${parts.join(' ')}${commentText(w) ? ` ${commentText(w)}` : ''}`);
 	}
 	for (const d of days(worklogs)) console.log(`${d.date} total ${hours(d.seconds)}`);
 	if (worklogs.length) console.log(`total ${hours(sum(worklogs))}`);
@@ -59,7 +64,7 @@ export function formatWorklogs({ worklogs }) {
 	console.log(table(head, worklogs.map((w) => [
 		w.id, w.date, w.issueKey || w.issueId || '', hours(w.seconds),
 		...(billable ? [hours(w.billableSeconds ?? 0)] : []),
-		w.attributes[WORK_TYPE] || '', w.comment,
+		w.attributes[WORK_TYPE] || '', commentText(w),
 	])));
 	for (const d of days(worklogs)) console.log(`  ${pc.dim(d.date)}  ${pc.bold(`${hours(d.seconds)}h`)}`);
 	console.log(`  ${pc.dim('Total     ')}  ${pc.bold(`${hours(sum(worklogs))}h`)}`);

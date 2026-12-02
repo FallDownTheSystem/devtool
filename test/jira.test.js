@@ -52,7 +52,7 @@ test('an issue or project key picks the connection that lists the project', () =
 });
 
 test('a Jira Cloud connection sends ADF and account IDs', async (t) => {
-	const cloud = { type: 'jira', baseUrl: 'https://x.atlassian.net', email: 'e@example.invalid', token: 't' };
+	const cloud = { type: 'jira', baseUrl: 'https://x.atlassian.net', email: 'e@example.invalid', token: 't', restrictProjects: false };
 	const calls = [];
 	t.mock.method(globalThis, 'fetch', async (url, options) => {
 		calls.push({ path: url.pathname, method: options.method, body: options.body && JSON.parse(options.body) });

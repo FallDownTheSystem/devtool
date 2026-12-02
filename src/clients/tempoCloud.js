@@ -85,13 +85,14 @@ function fromTempo(w) {
 	};
 }
 
-// Tempo Cloud names issues only by ID; Jira Cloud supplies the keys.
+// Tempo Cloud names issues only by ID; Jira Cloud supplies the keys. Only the keys are asked for, since
+// the worklogs may be on issues of projects the connection may not read.
 async function withKeys(connection, worklogs) {
 	const ids = [...new Set(worklogs.map((w) => w.issueId).filter(Boolean))];
 	const keys = new Map();
 	for (let i = 0; i < ids.length; i += 100) {
 		const chunk = ids.slice(i, i + 100);
-		const { issues } = await searchIssues(connection, `id in (${chunk.join(',')})`, chunk.length);
+		const { issues } = await searchIssues(connection, `id in (${chunk.join(',')})`, chunk.length, '', 'key');
 		for (const issue of issues) keys.set(String(issue.id), issue.key);
 	}
 	return worklogs.map((w) => ({ ...w, issueKey: keys.get(w.issueId) || null }));
