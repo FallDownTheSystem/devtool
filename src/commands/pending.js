@@ -83,12 +83,13 @@ pending.command('approve <id>')
 		} catch (err) {
 			handleError(err, err.url || entry?.action || 'pending approve');
 			if (!entry) return;
-			// A 4xx means the server refused the request, and a refused connection means it was never
-			// delivered, so nothing changed and a retry is safe. A 5xx or a lost response can follow an
-			// applied write, and keeping the action would allow a duplicate.
+			// A 4xx means the server refused the request, a refused connection means it was never
+			// delivered, and `beforeRequest` marks an error thrown before the request went out, so nothing
+			// changed and a retry is safe. A 5xx or a lost response can follow an applied write, and
+			// keeping the action would allow a duplicate.
 			const code = err.code ?? err.cause?.code;
 			const refused = err.status >= 400 && err.status < 500;
-			if (!sent || refused || code === 'ECONNREFUSED' || code === 'ENOTFOUND') {
+			if (!sent || err.beforeRequest || refused || code === 'ECONNREFUSED' || code === 'ENOTFOUND') {
 				restorePending(entry);
 				// A changed target or a version conflict fails again on every retry of the same parameters.
 				warn(err.stale || err.status === 409

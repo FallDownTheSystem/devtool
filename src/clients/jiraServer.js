@@ -51,6 +51,12 @@ export async function getMyself(connection) {
 	return get(connection, '/rest/api/2/myself');
 }
 
+// The issue's ID and the key of the project it is in now; Jira also answers to the old key of a moved issue.
+export async function getIssueProject(connection, issueKey) {
+	const data = await get(connection, issuePath(issueKey), { fields: 'project' });
+	return { id: data?.id, project: data?.fields?.project?.key };
+}
+
 export async function getIssueComments(connection, issueKey) {
 	const result = await get(connection, issuePath(issueKey, '/comment'), { orderBy: 'created', maxResults: 100 });
 	return result.comments || [];
@@ -71,12 +77,12 @@ export async function searchIssues(connection, jql, startAt = 0, maxResults = 50
 	};
 }
 
-export async function getMyIssues(connection) {
+// `dev jira mine` searches with this JQL.
+export function myIssuesJql(connection) {
 	const project = connection.defaultProject;
-	const jql = project
+	return project
 		? `project = ${project} AND assignee = currentUser() AND status != Done ORDER BY updated DESC`
 		: `assignee = currentUser() AND status != Done ORDER BY updated DESC`;
-	return searchIssues(connection, jql);
 }
 
 export async function getTransitions(connection, issueKey) {
@@ -144,10 +150,10 @@ export async function deleteWorklog(connection, issueKey, id, estimate = {}) {
 }
 
 export async function listQueues() {
-	throw new Error('Queues are read through the Jira Cloud Service Desk API; this connection is Jira Server/Data Center. Use `dev api` with /rest/servicedeskapi/... instead.');
+	throw new Error('Queues are read through the Jira Cloud Service Desk API; this connection is Jira Server/Data Center, which `dev jira queues` and `dev jira queue` do not support.');
 }
 
-export const searchByQueue = listQueues;
+export const findQueue = listQueues;
 
 export async function getFields(connection) {
 	return get(connection, '/rest/api/2/field');
