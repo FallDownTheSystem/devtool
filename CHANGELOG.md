@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.3](https://github.com/FallDownTheSystem/devtool/compare/v0.13.2...v0.13.3) (2026-12-07)
+
+
+### Dependencies
+
+* **deps:** bump @azure/msal-node to 7.2.4 ([#16](https://github.com/FallDownTheSystem/devtool/issues/16)) ([11f340c](https://github.com/FallDownTheSystem/devtool/commit/11f340c585a4408d29eaa46278545291372636cb))
+
 ## [0.13.2](https://github.com/FallDownTheSystem/devtool/compare/v0.13.1...v0.13.2) (2026-11-23)
 
 
