@@ -260,6 +260,9 @@ export const worklogAdd = {
 	async run(connection, p) {
 		const { client } = await tempo(connection);
 		if (!p.batch) return [{ ok: true, id: (await client.createWorklog(connection, p.logs[0])).id }];
+		// Every issue is checked again before the first row is posted, so an issue that is gone or no longer
+		// allowed fails the whole batch while it can still stay pending.
+		for (const key of new Set(p.logs.map((log) => log.issueKey))) await client.getIssueBrief(connection, key);
 		const results = [];
 		for (const log of p.logs) {
 			try {

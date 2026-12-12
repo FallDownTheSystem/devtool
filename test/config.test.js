@@ -46,6 +46,7 @@ const samples = {
 	defaultSite: 'https://example.sharepoint.com/sites/Test',
 	projects: 'PROJ,OPS',
 	deployment: 'cloud',
+	allowedProjects: 'PROJ,OPS',
 	tempoStart: '09:00',
 	tempoApiUrl: 'https://api.eu.tempo.io',
 };
