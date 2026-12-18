@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.4](https://github.com/FallDownTheSystem/devtool/compare/v0.13.3...v0.13.4) (2026-12-18)
+
+
+### Dependencies
+
+* **deps:** bump @napi-rs/keyring ([#18](https://github.com/FallDownTheSystem/devtool/issues/18)) ([ed85cdd](https://github.com/FallDownTheSystem/devtool/commit/ed85cdd969b3206dc7b499d2965d9f5e7c1460e4))
+
 ## [0.13.3](https://github.com/FallDownTheSystem/devtool/compare/v0.13.2...v0.13.3) (2026-12-07)
 
 
