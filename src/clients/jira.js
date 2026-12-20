@@ -3,6 +3,8 @@ import * as cloud from './jiraCloud.js';
 import * as serviceDesk from './serviceDesk.js';
 import { textToAdf } from '../utils/markup.js';
 import { timeoutSignal } from '../utils/http.js';
+import { setting } from '../config/store.js';
+import { guardClient } from './jiraGuard.js';
 
 // `dev jira` works with both connection types: `jira` (Cloud or Server/Data Center) and `serviceDesk`
 // (always Cloud). The site decides the client and the format of rich text and user references.
@@ -44,7 +46,15 @@ const CLOUD = { cloud: true, client: cloud, text: textToAdf, user: (accountId) =
 //   client   jiraServer.js or jiraCloud.js (serviceDesk.js for serviceDesk connections)
 //   text     maps plain text to the API's rich-text value
 //   user     maps a user reference (user name or account ID) to the API's user value
+//
+// Every Jira request goes through the client returned here, so the project restriction of the
+// connection (on unless `restrictProjects` is false) is applied here, once, for every caller.
 export async function site(connection) {
+	const result = await unrestrictedSite(connection);
+	return setting(connection, 'restrictProjects') ? { ...result, client: guardClient(result.client) } : result;
+}
+
+async function unrestrictedSite(connection) {
 	if (await deployment(connection) === 'server') return SERVER;
 	if (!connection.email) throw new Error('Jira Cloud signs in with your account email and an API token. Set the email of this connection with `dev config edit <connection>`.');
 	return connection.type === 'serviceDesk' ? { ...CLOUD, client: serviceDesk } : CLOUD;

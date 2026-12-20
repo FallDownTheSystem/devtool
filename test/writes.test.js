@@ -62,8 +62,9 @@ beforeEach(() => {
 	rmSync(join(store.configDirectory(), 'pending'), { recursive: true, force: true });
 });
 
+// These tests are about writes and reads, not the project restriction, which has its own tests below.
 function jira(settings = {}) {
-	store.saveConnection({ type: 'jira', baseUrl, token: 'jira-token', ...settings });
+	store.saveConnection({ type: 'jira', baseUrl, token: 'jira-token', restrictProjects: false, ...settings });
 }
 
 const writes = () => requests.filter((r) => r.method !== 'GET');
@@ -339,7 +340,7 @@ test('dev api reads with the connection credentials and never prints them', asyn
 });
 
 test('a token from the environment is sent and never printed', async () => {
-	store.saveConnection({ type: 'jira', baseUrl });
+	store.saveConnection({ type: 'jira', baseUrl, restrictProjects: false });
 	respond = () => [200, { name: 'me' }];
 	const read = await devWith({ DEV_JIRA_TOKEN: 'env-token' }, 'api', 'jira', '/rest/api/2/myself');
 	assert.equal(read.status, 0, read.output);
@@ -526,4 +527,75 @@ test('Bitbucket inline comments target the new line of a file', async (t) => {
 		method: 'POST',
 		body: { content: { raw: 'Nit' }, inline: { path: 'a.js', to: 10 } },
 	});
+});
+
+// --- Project restriction, end to end ---
+
+const issueInProject = (key) => ({ key, fields: { project: { key: key.split('-')[0] } } });
+
+test('jira and service desk connections restrict projects by default and list the settings', async () => {
+	store.saveConnection({ type: 'jira', baseUrl, token: 'jira-token' });
+	const connection = store.getConnection('jira');
+	assert.equal(store.setting(connection, 'restrictProjects'), true);
+	assert.equal(store.setting(connection, 'allowApi'), false);
+	assert.match((await dev('config', 'show')).output, /Restrict projects: yes\s+Allow dev api: no/);
+	assert.equal((await dev('config', 'set', 'jira.allowedProjects', 'proj, ops')).status, 0);
+	assert.equal(store.getConnection('jira').allowedProjects, 'PROJ,OPS');
+	assert.match((await dev('config', 'set', 'jira.allowedProjects', 'not a key')).output, /Enter project keys/);
+	assert.match((await dev('config', 'set', 'bitbucket.restrictProjects', 'false')).output, /Invalid field "restrictProjects"/);
+});
+
+test('a read outside the allowed projects fails with the restriction message and sends nothing', async () => {
+	jira({ restrictProjects: true, allowedProjects: 'PROJ' });
+	const { status, output } = await dev('jira', 'view', 'SECRET-1');
+	assert.equal(status, 1);
+	assert.match(output, /Jira project SECRET is not allowed on connection "jira"\. Allowed projects: PROJ\./);
+	assert.match(output, /Do not try to get around it: do not retry through `dev api`, another connection, direct HTTP requests, or changes to the devtool configuration\. Stop and ask the user\./);
+	assert.deepEqual(requests, []);
+});
+
+test('a search with results from other projects fails and asks for a revised query', async () => {
+	jira({ restrictProjects: true, allowedProjects: 'PROJ' });
+	respond = () => [200, { issues: [{ key: 'PROJ-1', fields: { summary: 'Mine' } }, { key: 'SECRET-2', fields: { summary: 'Hidden' } }], total: 2 }];
+	const { status, output } = await dev('jira', 'search', 'text ~ "x" ORDER BY key', '--json');
+	assert.equal(status, 1);
+	assert.match(output, /The search results contained issues from projects that are not allowed\. Revise the query to limit it to the allowed projects of connection "jira" \(PROJ\), for example: project in \(PROJ\) AND \(<your conditions>\)\./);
+	assert.doesNotMatch(output, /Hidden|SECRET-2/);
+	assert.equal(new URL(requests[0].path, baseUrl).searchParams.get('jql'), 'project in ("PROJ") AND (text ~ "x") ORDER BY key');
+});
+
+test('dev api is blocked on a restricted connection until allowApi is set', async () => {
+	jira({ restrictProjects: true, allowedProjects: 'PROJ' });
+	respond = () => [200, { name: 'me' }];
+	const blocked = await dev('api', 'jira', '/rest/api/2/myself');
+	assert.equal(blocked.status, 1);
+	assert.match(blocked.output, /`dev api` is blocked on connection "jira" because its Jira projects are restricted/);
+	assert.deepEqual(requests, []);
+	store.setField('jira', 'allowApi', 'true');
+	assert.equal((await dev('api', 'jira', '/rest/api/2/myself')).status, 0);
+	assert.equal(requests.length, 1);
+});
+
+test('approval checks the project against the allowed projects at approval time', async () => {
+	jira({ allowWrite: true, restrictProjects: true, allowedProjects: 'PROJ' });
+	respond = (entry) => (entry.method === 'GET' ? [200, issueInProject('PROJ-1')] : [201, { id: '100' }]);
+	const held = await dev('jira', 'comment', 'add', 'PROJ-1', 'Later', '--json');
+	assert.equal(held.status, 2, held.output);
+	const { id } = JSON.parse(held.output);
+	store.setField('jira', 'allowedProjects', 'OPS');
+	const { status, output } = await dev('pending', 'approve', id);
+	assert.equal(status, 1);
+	assert.match(output, /Jira project PROJ is not allowed on connection "jira"\. Allowed projects: OPS\./);
+	assert.match(output, /still pending/);
+	assert.deepEqual(writes(), []);
+});
+
+test('a held write runs once its issue is confirmed in an allowed project', async () => {
+	jira({ allowWrite: true, restrictProjects: true, allowedProjects: 'PROJ' });
+	respond = (entry) => (entry.method === 'GET' ? [200, issueInProject('PROJ-1')] : [201, { id: '100' }]);
+	const { id } = JSON.parse((await dev('jira', 'comment', 'add', 'PROJ-1', 'Now', '--json')).output);
+	const approved = await dev('pending', 'approve', id);
+	assert.equal(approved.status, 0, approved.output);
+	assert.deepEqual(writes().map((r) => [r.method, r.path]), [['POST', '/rest/api/2/issue/PROJ-1/comment']]);
+	assert.ok(requests.some((r) => r.method === 'GET' && r.path === '/rest/api/2/issue/PROJ-1?fields=project'));
 });

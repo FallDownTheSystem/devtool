@@ -123,7 +123,7 @@ export function jiraCommand(name, types) {
 		.action(function (opts) {
 			return read(this, {
 				types, route: opts.project, busy: 'Fetching my issues...', done: (r) => `${r.issues.length} issue(s)`, failed: 'Failed to fetch issues', context: `${name} my issues`,
-				fetch: (connection, s) => s.client.getMyIssues(connection),
+				fetch: (connection, s) => s.client.searchIssues(connection, s.client.myIssuesJql(connection)),
 				...searchOutput,
 			});
 		});
@@ -148,7 +148,10 @@ export function jiraCommand(name, types) {
 			return read(this, {
 				types, route: opts.project, busy: `Fetching queue "${nameOrId}"...`, failed: `Failed to fetch queue "${nameOrId}"`, context: `${name} queue ${nameOrId}`,
 				done: (r) => `${r.issues.length} issue(s) in "${r.queue.name}"`,
-				fetch: (connection, s) => s.client.searchByQueue(connection, nameOrId, parseInt(opts.perPage, 10), opts.next || '', opts.project || connection.defaultProject),
+				fetch: async (connection, s) => {
+					const queue = await s.client.findQueue(connection, nameOrId, opts.project || connection.defaultProject);
+					return { ...await s.client.searchIssues(connection, queue.jql, parseInt(opts.perPage, 10), opts.next || ''), queue };
+				},
 				...searchOutput,
 			});
 		});
