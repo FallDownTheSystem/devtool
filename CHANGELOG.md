@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.6](https://github.com/FallDownTheSystem/devtool/compare/v0.13.5...v0.13.6) (2026-12-28)
+
+
+### Dependencies
+
+* **deps:** bump @clack/prompts to 1.9.1 ([#22](https://github.com/FallDownTheSystem/devtool/issues/22)) ([4643d64](https://github.com/FallDownTheSystem/devtool/commit/4643d64e408f591a41555e5859fd4729e1d243dc))
+
 ## [0.13.5](https://github.com/FallDownTheSystem/devtool/compare/v0.13.4...v0.13.5) (2026-12-21)
 
 
