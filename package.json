@@ -1,6 +1,6 @@
 {
 	"name": "@falldownthesystem/devtool",
-	"version": "0.13.5",
+	"version": "0.13.6",
 	"description": "CLI for Bitbucket, Jira, Confluence, Service Desk, and Microsoft Graph",
 	"type": "module",
 	"bin": {
