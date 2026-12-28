@@ -1,7 +1,7 @@
 import * as p from '@clack/prompts';
 import pc from 'picocolors';
 import {
-	types, settings, setting, label, listConnections, isDefault, saveConnection, validateName, resolveIndex, fieldProblem, storeSecret,
+	types, settings, setting, settingKeys, label, listConnections, isDefault, saveConnection, validateName, resolveIndex, fieldProblem, storeSecret,
 } from './store.js';
 import { lookupSecret } from './secrets.js';
 
@@ -104,6 +104,10 @@ async function promptConnection(type, existing = {}, index = -1) {
 		connection.requireApproval = connection.allowWrite
 			? confirm(await p.confirm({ message: settings.requireApproval.message, initialValue: setting(existing, 'requireApproval') }))
 			: setting(existing, 'requireApproval');
+	}
+	// A setting without a prompt here, such as the project restriction, keeps its stored value.
+	for (const key of settingKeys(type)) {
+		if (typeof connection[key] !== 'boolean' && typeof existing[key] === 'boolean') connection[key] = existing[key];
 	}
 
 	saveConnection(connection, index);

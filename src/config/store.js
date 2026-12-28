@@ -20,17 +20,29 @@ export function validateGraphSite(value) {
 	return 'Enter a SharePoint Online site URL without a query or fragment.';
 }
 
-function projectKeys(value) {
+export function projectKeys(value) {
 	return (value || '').split(',').map((k) => k.trim().toUpperCase()).filter(Boolean);
 }
+
+const projectList = {
+	validate: (v) => (projectKeys(v).every((k) => /^[A-Z][A-Z0-9_]*$/.test(k)) ? undefined : 'Enter project keys such as PROJ,OPS.'),
+	normalize: (v) => projectKeys(v).join(','),
+};
 
 // Issue keys in these projects (and the default project) use this connection when no --connection is given.
 const PROJECTS_FIELD = {
 	title: 'Projects',
 	message: 'Project keys on this site, comma-separated (optional; issues in them use this connection)',
 	placeholder: 'PROJ,OPS',
-	validate: (v) => (projectKeys(v).every((k) => /^[A-Z][A-Z0-9_]*$/.test(k)) ? undefined : 'Enter project keys such as PROJ,OPS.'),
-	normalize: (v) => projectKeys(v).join(','),
+	...projectList,
+};
+
+// With restrictProjects on (the default), the connection reaches only these projects.
+const ALLOWED_PROJECTS_FIELD = {
+	title: 'Allowed projects',
+	message: 'Project keys this connection may access, comma-separated (every other project is refused)',
+	placeholder: 'PROJ,OPS',
+	...projectList,
 };
 
 // Tempo Cloud's documented API hosts: the global default, then the EU and Americas regions. A host of
@@ -67,7 +79,7 @@ const TEMPO_FIELDS = {
 
 // A field's `validate` returns a problem message for a non-empty value; `normalize` runs on every save.
 // A type with a `writeTarget` has write commands, gated per connection by `settings`; the field it names
-// identifies the site that writes go to.
+// identifies the site that writes go to. A `projectScoped` type reaches only its allowed projects.
 export const types = {
 	bitbucket: {
 		title: 'Bitbucket',
@@ -82,12 +94,14 @@ export const types = {
 	jira: {
 		title: 'Jira',
 		writeTarget: 'baseUrl',
+		projectScoped: true,
 		fields: {
 			baseUrl: { title: 'Base URL', message: 'Jira base URL (Cloud: https://<site>.atlassian.net; Server/Data Center: with any context path)', placeholder: 'https://jira.company.com', required: true },
 			email: { title: 'Email', message: 'Jira Cloud account email (Server/Data Center: empty for a personal access token, or your username for Basic auth)', placeholder: 'you@company.com' },
 			token: { title: 'Token', message: 'Jira API token (Server/Data Center: personal access token or password)', secret: true, required: true },
 			defaultProject: { title: 'Default project', message: 'Jira default project key', placeholder: 'PROJ' },
 			projects: PROJECTS_FIELD,
+			allowedProjects: ALLOWED_PROJECTS_FIELD,
 			deployment: {
 				title: 'Deployment',
 				message: 'cloud or server (optional; detected when empty)',
@@ -111,12 +125,14 @@ export const types = {
 	serviceDesk: {
 		title: 'Service Desk',
 		writeTarget: 'baseUrl',
+		projectScoped: true,
 		fields: {
 			baseUrl: { title: 'Base URL', message: 'Jira Service Desk Cloud base URL (use canonical *.atlassian.net, not a vanity domain)', placeholder: 'https://company.atlassian.net', required: true },
 			email: { title: 'Email', message: 'Service Desk account email', placeholder: 'you@company.com', required: true },
 			token: { title: 'Token', message: 'Service Desk API token', secret: true, required: true },
 			defaultProject: { title: 'Default project', message: 'Service Desk default project key', placeholder: 'TUKI' },
 			projects: PROJECTS_FIELD,
+			allowedProjects: ALLOWED_PROJECTS_FIELD,
 			...TEMPO_FIELDS,
 		},
 	},
@@ -136,15 +152,21 @@ export function fieldProblem(type, key, value) {
 	return value && field.validate ? field.validate(value) : undefined;
 }
 
-// Boolean settings of writable connections. Writes stay off until enabled, and an enabled write
-// waits for approval unless approval is turned off.
+const writable = (type) => Boolean(types[type].writeTarget);
+const projectScoped = (type) => Boolean(types[type].projectScoped);
+
+// Boolean settings, each for the connection types `applies` accepts. Writes stay off until enabled, and
+// an enabled write waits for approval unless approval is turned off. Jira connections reach only their
+// allowed projects, and not `dev api`, until these are turned off.
 export const settings = {
-	allowWrite: { title: 'Allow write', message: 'Allow commands that create, change, or delete data?', default: false },
-	requireApproval: { title: 'Require approval', message: 'Hold each write until it is approved with `dev pending approve`?', default: true },
+	allowWrite: { title: 'Allow write', message: 'Allow commands that create, change, or delete data?', default: false, applies: writable },
+	requireApproval: { title: 'Require approval', message: 'Hold each write until it is approved with `dev pending approve`?', default: true, applies: writable },
+	restrictProjects: { title: 'Restrict projects', message: 'Refuse every project that is not in the allowed projects?', default: true, applies: projectScoped },
+	allowApi: { title: 'Allow dev api', message: 'Allow raw `dev api` reads while projects are restricted? They are not checked against the allowed projects.', default: false, applies: projectScoped },
 };
 
 export function settingKeys(type) {
-	return types[type].writeTarget ? Object.keys(settings) : [];
+	return Object.keys(settings).filter((key) => settings[key].applies(type));
 }
 
 export function setting(connection, key) {
@@ -343,6 +365,10 @@ export function getConnection(type, ref, project) {
 			throw new Error(`Project ${project.toUpperCase()} is listed on several connections (${matches.map(label).join(', ')}). Pass --connection, or remove it from all but one.`);
 		}
 		if (matches.length) return withSecrets(matches[0]);
+		// A restricted connection that allows the project serves it too, so a key is not refused on the
+		// default connection while another one allows it.
+		const allowing = connections.filter((c) => allowed.includes(c.type) && setting(c, 'restrictProjects') && projectKeys(c.allowedProjects).includes(project.toUpperCase()));
+		if (allowing.length === 1) return withSecrets(allowing[0]);
 	}
 	for (const t of allowed) {
 		const index = defaultIndex(connections, t);

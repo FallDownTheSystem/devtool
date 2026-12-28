@@ -62,6 +62,27 @@ dev jira view SQTUKI-12320                   # uses "cloud" without --connection
 
 A connection's default project counts too. A key that matches no connection uses the default Jira connection; `--connection` always wins. Commands without an issue key (`search`, `mine`, `queues`) take `--project <key>` to pick the connection.
 
+### Allowed projects
+
+Jira and Service Desk connections reach only the projects in their `allowedProjects`. The restriction is on by default: a connection without allowed projects refuses every issue, search, write, and `dev api` call until you list them.
+
+```bash
+dev config set work.allowedProjects PROJ,OPS
+dev config set work.restrictProjects false   # turn the restriction off for this connection
+dev config set work.allowApi true            # allow raw `dev api` reads while projects are restricted
+```
+
+An issue key in a project that only one restricted connection allows uses that connection when no other connection lists the project in `projects` or `defaultProject`.
+
+- **Issues.** A command on an issue key checks the key, then confirms the project the issue is in now, because Jira also answers to the old key of a moved issue. Issue IDs are confirmed the same way, and a comment or worklog ID must belong to the confirmed issue.
+- **Searches.** `search`, `mine`, and `queue` run as `project in (<allowed>) AND (<your JQL>) ORDER BY …`. A query that names another project in a `project =` or `project in (…)` clause, or whose results hold another project's issues, fails and asks for a query limited to the allowed projects. JQL with unbalanced parentheses, an unclosed quote, or a backslash outside quotes is refused.
+- **Linked issues.** Parent, sub-task, linked, and child issues in other projects, and custom fields that point to them (such as Parent Link), show only their key and ID.
+- **Writes.** New issues need an allowed project, given by key. A parent, Epic Link, or other field value that names an issue must be in an allowed project. A pending write is checked again when it is approved, against the allowed projects at that time; a refused write stays pending.
+- **Tempo.** `dev tempo worklog add` needs an issue in an allowed project, and `edit` and `delete` refuse a worklog whose issue is in another project. `dev tempo worklog list` keeps worklogs of other projects in the list and the day totals, with their issue, date, and time, but without their comment and work attributes.
+- **`dev api`** is blocked while projects are restricted, because a raw request cannot be checked. `allowApi` lets it through unchecked.
+
+A refusal says that the restriction is intentional and that an AI agent must ask the user instead of working around it. Like the write settings, this is a guard, not a security boundary: anything that can run `dev` can change its configuration or read its token. To enforce the limit, give the connection a Jira account whose permissions cover only the allowed projects.
+
 On Cloud, `dev jira comment add` writes an internal comment unless `--public`; `dev jira queues` and `dev jira queue <name>` read Service Desk queues and fail on a project without one. `dev sd` (alias `servicedesk`) is kept for existing notes and scripts: it has the same commands and, without a project match, uses the default `serviceDesk` connection. Pending actions held as `sd.*` by earlier versions can still be approved.
 
 ### Raw reads: `dev api`
@@ -245,12 +266,12 @@ A plan file is CSV or JSON. A CSV without a header has the columns `date,key,hou
 Stored via the `conf` package in your OS config directory. Each connection has a type and its own fields:
 
 - **bitbucket**: workspace, default repo, email, app password
-- **jira**: base URL, email (Cloud; on Server/Data Center empty for a personal access token, or a username for Basic auth), API token, default project, project keys, deployment (optional), and the Tempo fields (see [Tempo worklogs](#tempo-worklogs))
+- **jira**: base URL, email (Cloud; on Server/Data Center empty for a personal access token, or a username for Basic auth), API token, default project, project keys, allowed projects, deployment (optional), and the Tempo fields (see [Tempo worklogs](#tempo-worklogs))
 - **confluence**: base URL, email, API token, default space. Cloud and Server/Data Center are detected from the base URL. For Server/Data Center, include any context path (`https://company.com/confluence`) and leave the email empty to use a personal access token, or set it to your username for Basic auth.
-- **serviceDesk**: base URL, email, API token, default project, project keys, and the Tempo fields (a Jira Cloud connection; kept for `dev sd`)
+- **serviceDesk**: base URL, email, API token, default project, project keys, allowed projects, and the Tempo fields (a Jira Cloud connection; kept for `dev sd`)
 - **graph**: tenant ID, client ID, default SharePoint site (see [Microsoft Graph](#microsoft-graph))
 
-Bitbucket, Jira, Confluence, and Service Desk connections also have the `allowWrite` and `requireApproval` settings (see [Writing](#writing)).
+Bitbucket, Jira, Confluence, and Service Desk connections also have the `allowWrite` and `requireApproval` settings (see [Writing](#writing)). Jira and Service Desk connections also have `restrictProjects` (default `true`) and `allowApi` (default `false`); see [Allowed projects](#allowed-projects).
 
 ### Tokens
 

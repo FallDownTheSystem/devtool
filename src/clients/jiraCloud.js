@@ -117,6 +117,14 @@ export async function getMyself(connection) {
 	return request(connection, '/rest/api/3/myself', {}, { validate: (data) => typeof data.accountId === 'string' });
 }
 
+// The issue's ID and the key of the project it is in now; Jira also answers to the old key of a moved issue.
+export async function getIssueProject(connection, issueKey) {
+	const data = await request(connection, issuePath(issueKey), { fields: 'project' }, {
+		validate: (data) => data.fields && typeof data.fields === 'object',
+	});
+	return { id: data.id, project: data.fields.project?.key };
+}
+
 export async function getIssueComments(connection, issueKey) {
 	const data = await request(connection, issuePath(issueKey, '/comment'), {
 		orderBy: 'created',
@@ -127,8 +135,7 @@ export async function getIssueComments(connection, issueKey) {
 	return data.comments;
 }
 
-export async function searchIssues(connection, jql, maxResults = 50, nextPageToken = '') {
-	const fields = 'summary,status,assignee,priority,updated,issuetype,reporter,customfield_10010';
+export async function searchIssues(connection, jql, maxResults = 50, nextPageToken = '', fields = 'summary,status,assignee,priority,updated,issuetype,reporter,customfield_10010') {
 	const data = await request(connection, '/rest/api/3/search/jql', {
 		jql,
 		fields,
@@ -147,12 +154,12 @@ export async function searchIssues(connection, jql, maxResults = 50, nextPageTok
 	};
 }
 
-export async function getMyIssues(connection) {
+// `dev jira mine` searches with this JQL.
+export function myIssuesJql(connection) {
 	const project = connection.defaultProject;
-	const jql = project
+	return project
 		? `project = ${project} AND assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC`
 		: `assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC`;
-	return searchIssues(connection, jql);
 }
 
 // Keyed by site as well as project, because two sites can both have a project with the same key.
@@ -198,12 +205,6 @@ export async function findQueue(connection, nameOrId, projectKey) {
 		throw err;
 	}
 	throw new Error(`No queue found matching "${nameOrId}"`);
-}
-
-export async function searchByQueue(connection, nameOrId, maxResults = 50, nextPageToken = '', projectKey) {
-	const queue = await findQueue(connection, nameOrId, projectKey);
-	const result = await searchIssues(connection, queue.jql, maxResults, nextPageToken);
-	return { ...result, queue };
 }
 
 export async function getTransitions(connection, issueKey) {

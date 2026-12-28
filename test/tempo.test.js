@@ -9,6 +9,10 @@ import { fileURLToPath } from 'node:url';
 import store from './helpers/config.js';
 import { worklogAdd, worklogEdit, parseHours } from '../src/actions/tempo.js';
 import { searchWorklogs } from '../src/clients/tempoCloud.js';
+import * as tempoCloud from '../src/clients/tempoCloud.js';
+import * as tempoServer from '../src/clients/tempoServer.js';
+import { unguardedExports } from '../src/clients/jiraGuard.js';
+import { tempo } from '../src/clients/tempo.js';
 import { readPlan, parseCsv } from '../src/utils/worklogPlan.js';
 import { READ_ONLY_POST } from '../src/commands/api.js';
 
@@ -41,15 +45,18 @@ const ATTRIBUTES = [
 ];
 
 const ISSUES = {
-	'SQTDEV-12822': { id: '1001', key: 'SQTDEV-12822', fields: { summary: 'Login fix', status: { name: 'In Progress' } } },
-	'SQTDEV-5': { id: '1005', key: 'SQTDEV-5', fields: { summary: 'Meetings', status: { name: 'Open' } } },
+	'SQTDEV-12822': { id: '1001', key: 'SQTDEV-12822', fields: { summary: 'Login fix', status: { name: 'In Progress' }, project: { key: 'SQTDEV' } } },
+	'SQTDEV-5': { id: '1005', key: 'SQTDEV-5', fields: { summary: 'Meetings', status: { name: 'Open' }, project: { key: 'SQTDEV' } } },
+	'OTHER-1': { id: '2001', key: 'OTHER-1', fields: { summary: 'Secret', status: { name: 'Open' }, project: { key: 'OTHER' } } },
 };
+// Jira answers to an issue's ID as well as its key.
+for (const issue of Object.values(ISSUES)) ISSUES[issue.id] = issue;
 
 function serverWorklog(id, body) {
 	return {
 		tempoWorklogId: id,
 		originTaskId: 1001,
-		issue: { id: 1001, key: body.originTaskId || 'SQTDEV-12822' },
+		issue: body.issue || { id: 1001, key: body.originTaskId || 'SQTDEV-12822' },
 		started: body.started,
 		timeSpentSeconds: body.timeSpentSeconds,
 		billableSeconds: 0,
@@ -112,8 +119,9 @@ beforeEach(() => {
 	rmSync(join(store.configDirectory(), 'pending'), { recursive: true, force: true });
 });
 
+// The Tempo behaviour tests run without the project restriction; the restriction has its own tests below.
 function jira(settings = {}) {
-	store.saveConnection({ type: 'jira', baseUrl, token: 'jira-token', allowWrite: true, tempoWageType: 'W001', tempoPricing: 'PM001', ...settings });
+	store.saveConnection({ type: 'jira', baseUrl, token: 'jira-token', allowWrite: true, restrictProjects: false, tempoWageType: 'W001', tempoPricing: 'PM001', ...settings });
 }
 
 const tempoWrites = () => requests.filter((r) => r.method !== 'GET' && !r.path.endsWith('/search'));
@@ -302,10 +310,97 @@ test('the Tempo search is a read-only POST endpoint of dev api', () => {
 	assert.ok(READ_ONLY_POST.jira.includes('/rest/tempo-timesheets/4/worklogs/search'));
 });
 
+// --- Allowed projects ---
+
+const restricted = (allowedProjects = 'SQTDEV') => jira({ restrictProjects: undefined, allowedProjects });
+const tempoRequests = () => requests.filter((r) => r.path.startsWith('/rest/tempo-'));
+
+test('every export of each Tempo client has a project rule', () => {
+	assert.deepEqual(unguardedExports(tempoServer, { tempo: true }), []);
+	assert.deepEqual(unguardedExports(tempoCloud, { tempo: true }), []);
+});
+
+test('a worklog on an issue outside the allowed projects is refused before Tempo is reached', async () => {
+	restricted();
+	const refused = await dev('tempo', 'worklog', 'add', 'OTHER-1', '--date', '2026-11-02', '--hours', '1');
+	assert.equal(refused.status, 1);
+	assert.match(refused.output, /Jira project OTHER is not allowed on connection "jira"\. Allowed projects: SQTDEV\.[\s\S]*Stop and ask the user/);
+	assert.deepEqual(tempoRequests(), []);
+	assert.equal((await dev('pending', '--json')).output.trim(), '[]');
+});
+
+test('a worklog in an allowed project is held, and approval checks the project again', async () => {
+	restricted();
+	const held = JSON.parse((await dev('tempo', 'worklog', 'add', 'SQTDEV-12822', '--date', '2026-11-02', '--hours', '1', '--json')).output);
+	assert.equal(held.status, 'pending_approval');
+
+	store.setField('jira', 'allowedProjects', 'OPS');
+	const refused = await dev('pending', 'approve', held.id);
+	assert.equal(refused.status, 1);
+	assert.match(refused.output, /Jira project SQTDEV is not allowed/);
+	assert.match(refused.output, new RegExp(`Action ${held.id} is still pending`));
+	assert.deepEqual(tempoWrites(), []);
+
+	store.setField('jira', 'allowedProjects', 'SQTDEV');
+	assert.equal((await dev('pending', 'approve', held.id)).status, 0);
+	assert.deepEqual(tempoWrites().map((r) => [r.method, r.path]), [['POST', '/rest/tempo-timesheets/4/worklogs']]);
+});
+
+test('a held plan whose project is no longer allowed stays pending and posts nothing', async () => {
+	restricted();
+	const plan = join(files, 'restricted.csv');
+	writeFileSync(plan, '2026-11-02,SQTDEV-12822,1,A,WT025\n2026-11-03,SQTDEV-5,2,B,WT025\n');
+	const held = JSON.parse((await dev('tempo', 'worklog', 'add', '--file', plan, '--json')).output);
+	store.setField('jira', 'allowedProjects', 'OPS');
+	const refused = await dev('pending', 'approve', held.id);
+	assert.equal(refused.status, 1);
+	assert.match(refused.output, new RegExp(`Action ${held.id} is still pending`));
+	assert.deepEqual(tempoWrites(), []);
+});
+
+test('worklogs of other projects are listed without their comment and attributes', async () => {
+	restricted();
+	worklogs = {
+		6: serverWorklog(6, { started: '2026-11-02 09:00:00.000', timeSpentSeconds: 2700, comment: 'Mine', attributes: { _WorkType_: { value: 'WT025' } } }),
+		9: serverWorklog(9, { issue: { id: 2001, key: 'OTHER-1' }, started: '2026-11-02 10:00:00.000', timeSpentSeconds: 3600, comment: 'Secret plan', attributes: { _WorkType_: { value: 'WT005' } } }),
+	};
+	const plain = await dev('tempo', 'worklog', 'list', '--from', '2026-11-02', '--plain');
+	assert.equal(plain.status, 0, plain.output);
+	assert.equal(plain.output, [
+		'6 2026-11-02 SQTDEV-12822 0.75 WT025 Mine',
+		'9 2026-11-02 OTHER-1 1 - (project not allowed)',
+		'2026-11-02 total 1.75',
+		'total 1.75',
+		'',
+	].join('\n'));
+	const json = JSON.parse((await dev('tempo', 'worklog', 'list', '--from', '2026-11-02', '--json')).output);
+	assert.deepEqual(json.worklogs[1], { id: '9', date: '2026-11-02', start: '10:00', key: 'OTHER-1', issueId: '2001', hours: 1, seconds: 3600, comment: '', workType: null, attributes: {}, redacted: true });
+});
+
+test('an edit or delete of a worklog in another project is refused before it is sent', async () => {
+	restricted();
+	worklogs[9] = serverWorklog(9, { issue: { id: 2001, key: 'OTHER-1' }, started: '2026-11-02 10:00:00.000', timeSpentSeconds: 3600, comment: 'Secret plan' });
+	for (const args of [['edit', '9', '--hours', '2'], ['delete', '9', '--approve']]) {
+		const refused = await dev('tempo', 'worklog', ...args);
+		assert.equal(refused.status, 1, refused.output);
+		assert.match(refused.output, /Jira project OTHER is not allowed/);
+		assert.doesNotMatch(refused.output, /Secret plan/);
+	}
+	assert.deepEqual(tempoWrites(), []);
+});
+
+test('without allowed projects the worklog list is refused', async () => {
+	restricted('');
+	const refused = await dev('tempo', 'worklog', 'list', '--from', '2026-11-02');
+	assert.equal(refused.status, 1);
+	assert.match(refused.output, /allows no Jira projects/);
+	assert.deepEqual(tempoRequests(), []);
+});
+
 // --- Tempo Cloud ---
 
 const cloud = {
-	type: 'jira', name: 'cloud', baseUrl: 'https://x.atlassian.net', email: 'e@example.invalid', token: 'atlassian', tempoToken: 'tempo-secret', allowWrite: true,
+	type: 'jira', name: 'cloud', baseUrl: 'https://x.atlassian.net', email: 'e@example.invalid', token: 'atlassian', tempoToken: 'tempo-secret', allowWrite: true, restrictProjects: false,
 };
 
 function cloudFetch(t, handle) {
@@ -361,6 +456,24 @@ test('Tempo Cloud worklogs are listed across pages with their issue keys from Ji
 	]);
 	assert.equal(calls[0].url.toString(), 'https://api.tempo.io/4/worklogs/user/acc-1?from=2026-11-02&to=2026-11-03&limit=1000');
 	assert.equal(calls.at(-1).url.searchParams.get('jql'), 'id in (10007)');
+});
+
+test('restricted Tempo Cloud worklogs ask Jira only for keys, and other projects lose their text', async (t) => {
+	const calls = cloudFetch(t, ({ url }) => {
+		if (url.pathname === '/rest/api/3/search/jql') return [200, { issues: [{ id: '10007', key: 'SQTUKI-7' }, { id: '20009', key: 'OTHER-9' }], isLast: true }];
+		return [200, { metadata: {}, results: [
+			{ tempoWorklogId: 1, issue: { id: 10007 }, timeSpentSeconds: 3600, startDate: '2026-11-02', startTime: '09:00:00', description: 'Mine', attributes: { values: [] } },
+			{ tempoWorklogId: 2, issue: { id: 20009 }, timeSpentSeconds: 1800, startDate: '2026-11-02', startTime: '10:00:00', description: 'Secret', attributes: { values: [{ key: '_WorkType_', value: 'x' }] } },
+		] }];
+	});
+	const connection = { ...cloud, restrictProjects: undefined, allowedProjects: 'SQTUKI' };
+	const { client } = await tempo(connection);
+	const list = await client.searchWorklogs(connection, { from: '2026-11-02', to: '2026-11-02', worker: 'acc-1' });
+	assert.deepEqual(list.map((w) => [w.id, w.issueKey, w.seconds, w.comment, w.attributes, Boolean(w.redacted)]), [
+		['1', 'SQTUKI-7', 3600, 'Mine', {}, false],
+		['2', 'OTHER-9', 1800, '', {}, true],
+	]);
+	assert.equal(calls.at(-1).url.searchParams.get('fields'), 'key');
 });
 
 test('a Tempo Cloud edit sends the whole worklog, and full billing follows changed hours', async (t) => {
